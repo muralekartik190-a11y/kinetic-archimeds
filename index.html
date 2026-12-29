@@ -12,8 +12,18 @@
 
     <header class="title-badge">
       <h1>Wind Sculpture Workshop</h1>
-      <p>Phase II · Archimedes Screw Construction</p>
+      <p>Phase IV · Physics Simulation Architecture</p>
     </header>
+
+    <div class="level-banner" id="level-banner" aria-live="polite">
+      <div class="level-meta">
+        <strong id="level-title">Level 1 · Apprentice Flow</strong>
+        <span id="level-goal">Fill Left Cistern to 78% &amp; spin Pump A above 30 rpm</span>
+      </div>
+      <div class="level-track">
+        <div class="level-fill" id="level-fill"></div>
+      </div>
+    </div>
 
     <aside class="hud-panel" aria-label="Workshop Controls">
       <div class="hud-group">
@@ -30,6 +40,17 @@
           <strong id="elevation-value">56°</strong>
         </label>
         <input id="elevation-slider" type="range" min="48" max="66" value="56" />
+      </div>
+
+      <div class="hud-group">
+        <label>
+          <span>A</span>
+          <strong id="rpm-a">0 rpm</strong>
+        </label>
+        <label>
+          <span>B</span>
+          <strong id="rpm-b">0 rpm</strong>
+        </label>
       </div>
 
       <button id="gust-btn" class="hud-btn" type="button" title="Send a strong wind gust">
@@ -50,10 +71,11 @@
     </aside>
 
     <div class="hint-pill">
-      Click the windmill, water basin, or lanterns to interact
+      Drag cranks or hold A/D (Pump A) · ←/→ (Pump B) · Space (Gust)
     </div>
   </div>
 
+  <script src="physics.js"></script>
   <script src="script.js"></script>
 </body>
 </html>

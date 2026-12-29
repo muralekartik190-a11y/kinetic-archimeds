@@ -6,10 +6,17 @@
   const windValueEl = document.getElementById("wind-value");
   const elevationSlider = document.getElementById("elevation-slider");
   const elevationValueEl = document.getElementById("elevation-value");
+  const rpmAEl = document.getElementById("rpm-a");
+  const rpmBEl = document.getElementById("rpm-b");
   const gustBtn = document.getElementById("gust-btn");
   const valveBtn = document.getElementById("valve-btn");
   const timeBtn = document.getElementById("time-btn");
   const soundBtn = document.getElementById("sound-btn");
+  const levelBanner = document.getElementById("level-banner");
+  const levelTitleEl = document.getElementById("level-title");
+  const levelGoalEl = document.getElementById("level-goal");
+  const levelFillEl = document.getElementById("level-fill");
+  const PHYS = window.WorkshopPhysics;
 
   // Virtual coordinate system (16:9 composition scaled cleanly to fill viewport)
   const VW = 1440;
@@ -112,6 +119,40 @@
     screwPhase: 0,
     screwElevation: 56, // degrees, adjustable via Lift slider
     screwEfficiency: 1,
+    levelIndex: 0,
+    levelCompleteTimer: 0,
+    allLevelsDone: false,
+    pumps: {
+      a: {
+        label: "A",
+        crankX: 344,
+        crankY: 572,
+        angle: 0,
+        vel: 1.4,
+        alpha: 0,
+        inertia: 1.15,
+        damping: 0.86,
+        phase: 0,
+        flow: 0.65,
+        hover: false,
+      },
+      b: {
+        label: "B",
+        crankX: 1118,
+        crankY: 572,
+        angle: 0.6,
+        vel: 1.1,
+        alpha: 0,
+        inertia: 1.05,
+        damping: 0.85,
+        phase: 0.35,
+        flow: 0.55,
+        hover: false,
+      },
+    },
+    dragPump: null,
+    lastDragAngle: 0,
+    keys: new Set(),
     wavePhase: 0,
     pendulumAngle: 0,
     pendulumVel: 0,
@@ -213,11 +254,50 @@
 
   soundBtn.addEventListener("click", toggleSound);
 
+  function toVirtual(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (clientX - rect.left - offsetX) / viewScale,
+      y: (clientY - rect.top - offsetY) / viewScale,
+    };
+  }
+
+  // Keyboard momentum crank controls
+  window.addEventListener("keydown", (e) => {
+    const code = e.code;
+    state.keys.add(code);
+    if (code === "Space") {
+      e.preventDefault();
+      state.gustEnergy = Math.min(state.gustEnergy + 0.95, 1.35);
+      playChime(659.25);
+    } else if (code === "KeyR") {
+      state.pumps.a.vel *= 0.25;
+      state.pumps.b.vel *= 0.25;
+      playChime(392.0);
+    } else if (code === "ArrowLeft" || code === "ArrowRight") {
+      e.preventDefault();
+    }
+  });
+  window.addEventListener("keyup", (e) => {
+    state.keys.delete(e.code);
+  });
+
   // Pointer interaction in virtual coordinates
   canvas.addEventListener("pointerdown", (e) => {
-    const rect = canvas.getBoundingClientRect();
-    const vx = (e.clientX - rect.left - offsetX) / viewScale;
-    const vy = (e.clientY - rect.top - offsetY) / viewScale;
+    const { x: vx, y: vy } = toVirtual(e.clientX, e.clientY);
+
+    // Check momentum crank handles first
+    for (const key of ["a", "b"]) {
+      const p = state.pumps[key];
+      if (Math.hypot(vx - p.crankX, vy - p.crankY) < 48) {
+        state.dragPump = key;
+        state.lastDragAngle = Math.atan2(vy - p.crankY, vx - p.crankX);
+        canvas.setPointerCapture(e.pointerId);
+        canvas.style.cursor = "grabbing";
+        playChime(key === "a" ? 523.25 : 659.25);
+        return;
+      }
+    }
 
     // Windmill rotor push
     if (Math.hypot(vx - 620, vy - 255) < 160) {
@@ -249,6 +329,39 @@
       playChime(698.46);
     }
   });
+
+  canvas.addEventListener("pointermove", (e) => {
+    const { x: vx, y: vy } = toVirtual(e.clientX, e.clientY);
+
+    if (state.dragPump) {
+      const p = state.pumps[state.dragPump];
+      const ang = Math.atan2(vy - p.crankY, vx - p.crankX);
+      let delta = ang - state.lastDragAngle;
+      while (delta > Math.PI) delta -= Math.PI * 2;
+      while (delta < -Math.PI) delta += Math.PI * 2;
+      state.lastDragAngle = ang;
+
+      p.angle += delta;
+      p.vel = p.vel * 0.45 + delta * 24;
+      p.vel = Math.max(-10, Math.min(10, p.vel));
+      return;
+    }
+
+    let hovering = false;
+    for (const key of ["a", "b"]) {
+      const p = state.pumps[key];
+      p.hover = Math.hypot(vx - p.crankX, vy - p.crankY) < 48;
+      if (p.hover) hovering = true;
+    }
+    canvas.style.cursor = hovering ? "grab" : "pointer";
+  });
+
+  const endDrag = () => {
+    state.dragPump = null;
+    canvas.style.cursor = "pointer";
+  };
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", endDrag);
 
   // Ambient particles
   const clouds = Array.from({ length: 6 }, (_, i) => ({
@@ -1017,9 +1130,97 @@
     }
   }
 
-  function drawArchimedesScrew() {
-    const flowNorm = Math.min(1, state.rotorVel / 1.4);
+  function drawMomentumCrank(pump, accentColor) {
+    const { crankX: x, crankY: y, angle, vel, hover, label } = pump;
+    const active = state.dragPump === label.toLowerCase();
+    const speedNorm = Math.min(1, Math.abs(vel) / 8);
 
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Subtle mounting post
+    ctx.fillStyle = "#5a3d25";
+    ctx.fillRect(-7, 0, 14, 62);
+
+    // Outer momentum arc gauge
+    ctx.strokeStyle = "rgba(48, 34, 20, 0.25)";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 42, -Math.PI * 0.8, Math.PI * 0.8);
+    ctx.stroke();
+
+    if (speedNorm > 0.02) {
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = 5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(0, 0, 42, -Math.PI * 0.8, -Math.PI * 0.8 + speedNorm * Math.PI * 1.6);
+      ctx.stroke();
+    }
+
+    // Hover / drag ring highlight
+    if (hover || active) {
+      ctx.strokeStyle = active ? "#fff2c6" : "rgba(255, 232, 168, 0.8)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, 36, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Heavy cast-brass flywheel
+    ctx.rotate(angle);
+    ctx.strokeStyle = "#4d3515";
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.arc(0, 0, 29, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = "#d9ad58";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 29, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Spokes
+    ctx.strokeStyle = "#b58638";
+    ctx.lineWidth = 4;
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * 26, Math.sin(a) * 26);
+      ctx.stroke();
+    }
+
+    // Crank arm & wooden grip handle
+    ctx.fillStyle = "#5c3d24";
+    ctx.beginPath();
+    ctx.arc(0, 0, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = accentColor;
+    ctx.beginPath();
+    ctx.arc(24, 0, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#3f2814";
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    ctx.restore();
+
+    // Label below crank
+    ctx.save();
+    ctx.fillStyle = "rgba(48, 34, 20, 0.78)";
+    ctx.beginPath();
+    ctx.roundRect(x - 28, y + 48, 56, 16, 4);
+    ctx.fill();
+    ctx.fillStyle = "#f4e3bd";
+    ctx.font = "600 9px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(`CRANK ${label}`, x, y + 59);
+    ctx.restore();
+  }
+
+  function drawArchimedesScrew() {
     // Primary Left Archimedes Screw (Lower Basin → Upper Left Cistern)
     drawSingleArchimedesScrew({
       pivotX: 482,
@@ -1029,8 +1230,8 @@
       dir: -1,
       radius: 22,
       coils: 9,
-      phase: state.screwPhase,
-      flowAmount: flowNorm,
+      phase: state.pumps.a.phase,
+      flowAmount: state.pumps.a.flow,
       label: `PUMP A · ${Math.round(state.screwElevation)}°`,
     });
 
@@ -1043,10 +1244,14 @@
       dir: 1,
       radius: 19,
       coils: 8,
-      phase: state.screwPhase * 0.92 + 0.35,
-      flowAmount: flowNorm * 0.85,
+      phase: state.pumps.b.phase,
+      flowAmount: state.pumps.b.flow,
       label: `PUMP B · ${Math.round(Math.max(46, state.screwElevation - 4))}°`,
     });
+
+    // Interactive momentum crank flywheels
+    drawMomentumCrank(state.pumps.a, "#c96e35");
+    drawMomentumCrank(state.pumps.b, "#2c7a88");
   }
 
   function drawWaterwheel() {
@@ -1348,14 +1553,42 @@
     const targetFlow = state.valveOpen && state.cisternLevelLeft > 0.12 ? 1.0 : 0.0;
     state.channelFlow += (targetFlow - state.channelFlow) * Math.min(1, dt * 2.2);
 
-    // Archimedes screw refills left cistern in proportion to windmill speed
-    const refill = state.rotorVel * 0.022;
-    const drain = state.channelFlow * 0.028;
-    state.cisternLevelLeft = Math.max(0.15, Math.min(0.92, state.cisternLevelLeft + (refill - drain) * dt));
-    state.cisternLevelRight = Math.max(0.32, Math.min(0.85, state.cisternLevelRight + Math.sin(state.time * 0.6) * 0.01 * dt));
+    // Keyboard torque for individual momentum cranks
+    const torque = state.keys.has("ShiftLeft") || state.keys.has("ShiftRight") ? 9.5 : 5.8;
+    if (state.keys.has("KeyD") || state.keys.has("KeyE")) state.pumps.a.vel += torque * dt;
+    if (state.keys.has("KeyA") || state.keys.has("KeyQ")) state.pumps.a.vel -= torque * dt;
+    if (state.keys.has("ArrowRight") || state.keys.has("KeyL")) state.pumps.b.vel += torque * dt;
+    if (state.keys.has("ArrowLeft") || state.keys.has("KeyJ")) state.pumps.b.vel -= torque * dt;
 
-    // Screw animation
-    state.screwPhase = (state.screwPhase + state.rotorVel * dt * 1.45) % 12;
+    // Update both independent pump flywheels with inertia & subtle wind assist
+    for (const key of ["a", "b"]) {
+      const p = state.pumps[key];
+      const windAssist = state.rotorVel * (key === "a" ? 0.55 : 0.42);
+      if (state.dragPump !== key) {
+        p.vel += (windAssist - p.vel) * Math.min(1, dt * 0.55);
+        p.vel *= Math.pow(0.86, dt);
+        p.vel = Math.max(-10, Math.min(10, p.vel));
+        p.angle += p.vel * dt;
+      }
+      const pumpSpeed = Math.max(0, p.vel);
+      p.phase = (p.phase + pumpSpeed * dt * 0.85) % 12;
+      const targetPumpFlow = Math.min(1, pumpSpeed / 3.6);
+      p.flow += (targetPumpFlow - p.flow) * Math.min(1, dt * 3.0);
+    }
+
+    // Update live RPM readouts
+    rpmAEl.textContent = `${Math.round(Math.abs(state.pumps.a.vel) * 9.5)} rpm`;
+    rpmBEl.textContent = `${Math.round(Math.abs(state.pumps.b.vel) * 9.5)} rpm`;
+
+    // Archimedes screws refill their respective cisterns independently
+    const refillLeft = state.pumps.a.flow * 0.045;
+    const refillRight = state.pumps.b.flow * 0.032;
+    const drain = state.channelFlow * 0.028;
+    state.cisternLevelLeft = Math.max(0.15, Math.min(0.92, state.cisternLevelLeft + (refillLeft - drain) * dt));
+    state.cisternLevelRight = Math.max(0.28, Math.min(0.90, state.cisternLevelRight + (refillRight - 0.014) * dt));
+
+    // Legacy screwPhase sync for any secondary visuals
+    state.screwPhase = state.pumps.a.phase;
     for (let i = 0; i < screwDrops.length; i++) {
       screwDrops[i] = (screwDrops[i] + state.rotorVel * dt * 0.12) % 1;
     }
@@ -1408,6 +1641,38 @@
       if (p.y > VH) p.y = 40;
       if (p.y < 0) p.y = VH * 0.7;
     }
+
+    // Level progression evaluation
+    if (PHYS && !state.allLevelsDone) {
+      const lvl = PHYS.LEVELS[state.levelIndex];
+      const res = lvl.check(state);
+      levelTitleEl.textContent = lvl.name;
+      levelGoalEl.textContent = lvl.goalText;
+      levelFillEl.style.width = `${Math.round(res.progress * 100)}%`;
+
+      if (res.done) {
+        if (state.levelCompleteTimer === 0) {
+          levelBanner.classList.add("complete");
+          playChime(783.99);
+        }
+        state.levelCompleteTimer += dt;
+        if (state.levelCompleteTimer > 1.6) {
+          state.levelCompleteTimer = 0;
+          levelBanner.classList.remove("complete");
+          if (state.levelIndex + 1 < PHYS.LEVELS.length) {
+            state.levelIndex += 1;
+          } else {
+            state.allLevelsDone = true;
+            levelTitleEl.textContent = "All Levels Complete";
+            levelGoalEl.textContent = "Free-play workshop unlocked — enjoy!";
+            levelFillEl.style.width = "100%";
+          }
+        }
+      } else {
+        state.levelCompleteTimer = 0;
+        levelBanner.classList.remove("complete");
+      }
+    }
   }
 
   function render() {
@@ -1438,10 +1703,17 @@
     ctx.restore();
   }
 
+  // Fixed-timestep physics accumulator for deterministic rotational stability
+  let accumulator = 0;
   function loop(ts) {
-    const dt = Math.min((ts - lastTs) / 1000, 0.05);
+    const frameDt = Math.min((ts - lastTs) / 1000, PHYS ? PHYS.CONFIG.maxFrameDt : 0.05);
     lastTs = ts;
-    update(dt);
+    const step = PHYS ? PHYS.CONFIG.fixedDt : 1 / 60;
+    accumulator += frameDt;
+    while (accumulator >= step) {
+      update(step);
+      accumulator -= step;
+    }
     render();
     requestAnimationFrame(loop);
   }

@@ -1240,6 +1240,10 @@
     });
 
     // Secondary Right Archimedes Screw (Lower Basin → Upper Right Cistern)
+    // In Level 1 Tutorial Chamber, Pump B is dimmed as a preview blueprint
+    const isTutorial = state.levelIndex === 0 && !state.allLevelsDone;
+    ctx.save();
+    if (isTutorial) ctx.globalAlpha = 0.28;
     drawSingleArchimedesScrew({
       pivotX: 985,
       pivotY: 646,
@@ -1249,13 +1253,16 @@
       radius: 19,
       coils: 8,
       phase: state.pumps.b.phase,
-      flowAmount: state.pumps.b.flow,
-      label: `PUMP B · ${Math.round(Math.max(46, state.screwElevation - 4))}°`,
+      flowAmount: isTutorial ? 0 : state.pumps.b.flow,
+      label: isTutorial ? "LVL 2 · PUMP B" : `PUMP B · ${Math.round(Math.max(46, state.screwElevation - 4))}°`,
     });
+    ctx.restore();
 
     // Interactive momentum crank flywheels
     drawMomentumCrank(state.pumps.a, "#c96e35");
-    drawMomentumCrank(state.pumps.b, "#2c7a88");
+    if (!isTutorial) {
+      drawMomentumCrank(state.pumps.b, "#2c7a88");
+    }
   }
 
   function drawWaterwheel() {
@@ -1538,19 +1545,29 @@
   function update(dt) {
     state.time += dt;
 
-    // Gust decay & effective wind
+    // Gust decay, layered turbulence & effective wind force
     state.gustEnergy = Math.max(0, state.gustEnergy - dt * 0.42);
-    const naturalBreeze = Math.sin(state.time * 0.9) * 0.045 + Math.sin(state.time * 2.1) * 0.02;
-    const targetWind = Math.max(0, Math.min(1.5, state.baseWind + naturalBreeze + state.gustEnergy));
+    const naturalBreeze =
+      Math.sin(state.time * 0.9) * 0.045 +
+      Math.sin(state.time * 2.1) * 0.025 +
+      Math.sin(state.time * 5.7) * 0.018 * (0.4 + state.baseWind);
+    const targetWind = Math.max(0, Math.min(1.6, state.baseWind + naturalBreeze + state.gustEnergy));
     state.wind += (targetWind - state.wind) * Math.min(1, dt * 3.5);
+
+    // Subtle unstable wind turbulence for crosswind buffeting
+    const turbulence = Math.sin(state.time * 7.3) * Math.cos(state.time * 3.9) * state.wind * 0.35;
 
     if (audioCtx && windGain && state.soundOn) {
       windGain.gain.setTargetAtTime(0.012 + state.wind * 0.042, audioCtx.currentTime, 0.1);
     }
 
-    // Windmill rotor inertia
-    const targetRotorVel = state.wind * 2.6;
-    state.rotorVel += (targetRotorVel - state.rotorVel) * Math.min(1, dt * 1.8);
+    // Windmill rotor: quadratic wind drive torque vs. aerodynamic drag & bearing friction
+    const windDriveTorque = state.wind * state.wind * 3.2 + turbulence * 0.45;
+    const rotorSign = Math.abs(state.rotorVel) > 0.02 ? Math.sign(state.rotorVel) : 0;
+    const aeroDrag = rotorSign * state.rotorVel * state.rotorVel * 0.24;
+    const rotorFriction = rotorSign * 0.18;
+    state.rotorVel += (windDriveTorque - aeroDrag - rotorFriction) * dt;
+    state.rotorVel = Math.max(0, Math.min(4.8, state.rotorVel));
     state.rotorAngle += state.rotorVel * dt;
 
     // Cistern & channel flow

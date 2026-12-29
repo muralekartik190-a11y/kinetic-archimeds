@@ -769,53 +769,284 @@
     }
   }
 
-  function drawArchimedesScrew() {
-    ctx.save();
-    // Diagonal trough from lower catch basin (left-center) up toward left cistern
-    const x1 = 468;
-    const y1 = 648;
-    const x2 = 248;
-    const y2 = 232;
-    const angle = Math.atan2(y2 - y1, x2 - x1);
-    const len = Math.hypot(x2 - x1, y2 - y1);
+  function drawSingleArchimedesScrew({
+    pivotX,
+    pivotY,
+    length,
+    elevationDeg,
+    dir, // -1 tilts up-left, +1 tilts up-right
+    radius,
+    coils,
+    phase,
+    flowAmount,
+    label,
+  }) {
+    const rad = (elevationDeg * Math.PI) / 180;
+    const dx = Math.cos(rad) * dir;
+    const dy = -Math.sin(rad);
+    const topX = pivotX + dx * length;
+    const topY = pivotY + dy * length;
+    const angle = Math.atan2(topY - pivotY, topX - pivotX);
 
-    ctx.translate(x1, y1);
+    // Mid-upper attachment point for the A-frame elevation mechanism
+    const supportT = 0.62;
+    const supX = pivotX + dx * (length * supportT);
+    const supY = pivotY + dy * (length * supportT);
+    const groundY = 632;
+
+    // 1. Heavy timber A-frame trestle & elevation winch
+    ctx.save();
+    ctx.strokeStyle = "#5c3d24";
+    ctx.lineWidth = 10;
+    ctx.lineCap = "round";
+    // Rear & front legs
+    ctx.beginPath();
+    ctx.moveTo(supX - 42 * dir, groundY);
+    ctx.lineTo(supX - 4 * dir, supY - 82);
+    ctx.lineTo(supX + 34 * dir, groundY);
+    ctx.stroke();
+
+    // Crossbeam near base
+    ctx.strokeStyle = "#7a5232";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(supX - 30 * dir, groundY - 62);
+    ctx.lineTo(supX + 24 * dir, groundY - 62);
+    ctx.stroke();
+
+    // Winch drum & pulley block at apex of A-frame
+    const apexX = supX - 4 * dir;
+    const apexY = supY - 82;
+    // Tension cable holding the screw casing
+    ctx.strokeStyle = "#3f3224";
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(apexX, apexY);
+    ctx.lineTo(supX, supY);
+    ctx.stroke();
+
+    // Brass pulley wheel
+    ctx.fillStyle = "#cfa252";
+    ctx.beginPath();
+    ctx.arc(apexX, apexY, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#4d3515";
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    ctx.fillStyle = "#4d3515";
+    ctx.beginPath();
+    ctx.arc(apexX, apexY, 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Adjustable ratchet strut supporting the lower-mid barrel
+    const strutX = pivotX + dx * (length * 0.36);
+    const strutY = pivotY + dy * (length * 0.36);
+    ctx.strokeStyle = "#69462a";
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(strutX + 18 * dir, groundY);
+    ctx.lineTo(strutX, strutY + 10);
+    ctx.stroke();
+
+    // Lower submerged trunnion pivot block
+    ctx.fillStyle = "#4d453d";
+    ctx.beginPath();
+    ctx.roundRect(pivotX - 18, pivotY - 12, 36, 24, 5);
+    ctx.fill();
+    ctx.strokeStyle = "#2b241f";
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    ctx.restore();
+
+    // 2. Discharge spout at top pouring into upper cistern
+    if (flowAmount > 0.08) {
+      const spoutDir = dir;
+      ctx.save();
+      ctx.fillStyle = "#9c7838";
+      ctx.strokeStyle = "#4d3515";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(topX, topY - 4);
+      ctx.lineTo(topX + 34 * spoutDir, topY + 6);
+      ctx.lineTo(topX + 32 * spoutDir, topY + 16);
+      ctx.lineTo(topX - 4 * spoutDir, topY + 10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Pouring water arc from discharge spout
+      const pourW = 4 + flowAmount * 6.5;
+      ctx.strokeStyle = `rgba(94, 218, 228, ${0.35 + flowAmount * 0.58})`;
+      ctx.lineWidth = pourW;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(topX + 30 * spoutDir, topY + 12);
+      ctx.quadraticCurveTo(topX + 44 * spoutDir, topY + 26, topX + 46 * spoutDir, topY + 46);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 3. Screw barrel assembly (in local rotated space)
+    ctx.save();
+    ctx.translate(pivotX, pivotY);
     ctx.rotate(angle);
 
-    // Outer wooden cradle
-    ctx.fillStyle = "#6c482c";
-    ctx.fillRect(0, -16, len, 32);
-    ctx.strokeStyle = "#3f2715";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(0, -16, len, 32);
+    // Back half of cutaway wooden cylinder casing
+    const barrelGrad = ctx.createLinearGradient(0, -radius, 0, radius);
+    barrelGrad.addColorStop(0, "#4f321b");
+    barrelGrad.addColorStop(0.5, "#6b472a");
+    barrelGrad.addColorStop(1, "#3d2514");
+    ctx.fillStyle = barrelGrad;
+    ctx.beginPath();
+    ctx.roundRect(0, -radius - 4, length, (radius + 4) * 2, 6);
+    ctx.fill();
 
-    // Central brass shaft
-    ctx.fillStyle = "#cfa252";
-    ctx.fillRect(0, -4, len, 8);
+    // Inner dark cavity showing depth
+    ctx.fillStyle = "rgba(28, 18, 10, 0.45)";
+    ctx.fillRect(6, -radius + 2, length - 12, (radius - 2) * 2);
 
-    // Rotating helical blades
-    ctx.strokeStyle = "#ead296";
-    ctx.lineWidth = 4;
-    const coils = 12;
-    for (let i = 0; i < coils; i++) {
-      const t = (i + state.screwPhase) % coils;
-      const sx = (t / coils) * (len - 18) + 9;
+    // Back half of helical blades (behind central axle)
+    const step = (length - 24) / coils;
+    for (let i = -1; i <= coils; i++) {
+      const hx = 12 + (i + (phase % 1)) * step;
+      if (hx < 4 || hx > length - 4) continue;
+      ctx.strokeStyle = "#8a6630";
+      ctx.lineWidth = 5.5;
       ctx.beginPath();
-      ctx.ellipse(sx, 0, 7, 13, 0.35, -Math.PI * 0.5, Math.PI * 0.5);
+      ctx.moveTo(hx - step * 0.25, -radius + 4);
+      ctx.quadraticCurveTo(hx, 0, hx + step * 0.25, radius - 4);
       ctx.stroke();
     }
 
-    // Water pockets carried upward along the screw
-    ctx.fillStyle = "rgba(104, 232, 238, 0.9)";
-    for (const p of screwDrops) {
-      const sx = p * (len - 20) + 10;
-      const sy = Math.sin(p * 18 - state.screwPhase * 2) * 5;
-      ctx.beginPath();
-      ctx.arc(sx, sy, 4.2, 0, Math.PI * 2);
-      ctx.fill();
+    // Trapped turquoise water pockets ascending between flights
+    if (flowAmount > 0.05) {
+      for (let i = 0; i < coils; i++) {
+        const px = 14 + (i + (phase % 1)) * step;
+        if (px < 10 || px > length - 16) continue;
+        ctx.fillStyle = `rgba(82, 214, 224, ${0.42 + flowAmount * 0.5})`;
+        ctx.beginPath();
+        ctx.ellipse(px, radius * 0.34, step * 0.28, radius * 0.36, 0.12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `rgba(225, 255, 255, ${0.55 * flowAmount})`;
+        ctx.beginPath();
+        ctx.ellipse(px - 2, radius * 0.2, step * 0.12, radius * 0.12, 0.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
+    // Forged central axle shaft
+    const axleGrad = ctx.createLinearGradient(0, -6, 0, 6);
+    axleGrad.addColorStop(0, "#f0d28b");
+    axleGrad.addColorStop(0.5, "#b98b3c");
+    axleGrad.addColorStop(1, "#6b4d1d");
+    ctx.fillStyle = axleGrad;
+    ctx.fillRect(-10, -5.5, length + 22, 11);
+    ctx.strokeStyle = "#453013";
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(-10, -5.5, length + 22, 11);
+
+    // Front half of helical blades (in front of central axle, bright burnished brass)
+    for (let i = -1; i <= coils; i++) {
+      const hx = 12 + (i + (phase % 1)) * step;
+      if (hx < 4 || hx > length - 4) continue;
+      ctx.strokeStyle = "#ebd08a";
+      ctx.lineWidth = 6.2;
+      ctx.beginPath();
+      ctx.moveTo(hx - step * 0.25, radius - 4);
+      ctx.quadraticCurveTo(hx, 0, hx + step * 0.25, -radius + 4);
+      ctx.stroke();
+
+      // Specular edge highlight
+      ctx.strokeStyle = "rgba(255, 250, 224, 0.55)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(hx - step * 0.23, radius - 6);
+      ctx.quadraticCurveTo(hx, -2, hx + step * 0.23, -radius + 6);
+      ctx.stroke();
+    }
+
+    // Cutaway barrel side rails & iron hoop bands
+    ctx.strokeStyle = "#402815";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, -radius - 4);
+    ctx.lineTo(length, -radius - 4);
+    ctx.moveTo(0, radius + 4);
+    ctx.lineTo(length, radius + 4);
+    ctx.stroke();
+
+    const bands = 5;
+    for (let b = 0; b <= bands; b++) {
+      const bx = (b / bands) * (length - 8) + 4;
+      ctx.fillStyle = "#453f3a";
+      ctx.fillRect(bx - 3, -radius - 7, 6, (radius + 7) * 2);
+      ctx.fillStyle = "rgba(255, 240, 210, 0.22)";
+      ctx.fillRect(bx - 1, -radius - 6, 2, (radius + 6) * 2);
+    }
+
+    // Upper journal bearing cap & drive gear hub
+    ctx.fillStyle = "#3f3833";
+    ctx.beginPath();
+    ctx.arc(length + 4, 0, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#d9ad58";
+    ctx.beginPath();
+    ctx.arc(length + 4, 0, 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Lower submerged bearing cap
+    ctx.fillStyle = "#3f3833";
+    ctx.beginPath();
+    ctx.arc(-4, 0, 9, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.restore();
+
+    // Subtle brass plaque label on A-frame crossbeam
+    if (label) {
+      ctx.save();
+      ctx.fillStyle = "rgba(48, 34, 20, 0.72)";
+      ctx.beginPath();
+      ctx.roundRect(supX - 30, groundY - 72, 60, 16, 4);
+      ctx.fill();
+      ctx.fillStyle = "#f2dfb3";
+      ctx.font = "600 9px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(label, supX, groundY - 61);
+      ctx.restore();
+    }
+  }
+
+  function drawArchimedesScrew() {
+    const flowNorm = Math.min(1, state.rotorVel / 1.4);
+
+    // Primary Left Archimedes Screw (Lower Basin → Upper Left Cistern)
+    drawSingleArchimedesScrew({
+      pivotX: 482,
+      pivotY: 646,
+      length: 410,
+      elevationDeg: state.screwElevation,
+      dir: -1,
+      radius: 22,
+      coils: 9,
+      phase: state.screwPhase,
+      flowAmount: flowNorm,
+      label: `PUMP A · ${Math.round(state.screwElevation)}°`,
+    });
+
+    // Secondary Right Archimedes Screw (Lower Basin → Upper Right Cistern)
+    drawSingleArchimedesScrew({
+      pivotX: 985,
+      pivotY: 646,
+      length: 390,
+      elevationDeg: Math.max(46, state.screwElevation - 4),
+      dir: 1,
+      radius: 19,
+      coils: 8,
+      phase: state.screwPhase * 0.92 + 0.35,
+      flowAmount: flowNorm * 0.85,
+      label: `PUMP B · ${Math.round(Math.max(46, state.screwElevation - 4))}°`,
+    });
   }
 
   function drawWaterwheel() {

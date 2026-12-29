@@ -8,6 +8,7 @@
   const elevationValueEl = document.getElementById("elevation-value");
   const rpmAEl = document.getElementById("rpm-a");
   const rpmBEl = document.getElementById("rpm-b");
+  const alignBadgeEl = document.getElementById("align-badge");
   const gustBtn = document.getElementById("gust-btn");
   const valveBtn = document.getElementById("valve-btn");
   const timeBtn = document.getElementById("time-btn");
@@ -1599,9 +1600,28 @@
       p.flow += (targetPumpFlow - p.flow) * Math.min(1, dt * 3.0);
     }
 
-    // Update live RPM readouts
+    // Update live RPM readouts & mechanical alignment status badge
     rpmAEl.textContent = `${Math.round(Math.abs(state.pumps.a.vel) * 9.5)} rpm`;
     rpmBEl.textContent = `${Math.round(Math.abs(state.pumps.b.vel) * 9.5)} rpm`;
+
+    const angleOk = state.screwElevation >= 54 && state.screwElevation <= 60;
+    const revA = state.pumps.a.vel < -0.25;
+    const revB = state.pumps.b.vel < -0.25;
+    if (alignBadgeEl) {
+      if (!angleOk) {
+        alignBadgeEl.textContent = `Align Lift (54–60°)`;
+        alignBadgeEl.classList.add("warn");
+        alignBadgeEl.classList.remove("ok");
+      } else if (revA || revB) {
+        alignBadgeEl.textContent = `Reverse Spin`;
+        alignBadgeEl.classList.add("warn");
+        alignBadgeEl.classList.remove("ok");
+      } else {
+        alignBadgeEl.textContent = `Aligned`;
+        alignBadgeEl.classList.remove("warn");
+        alignBadgeEl.classList.add("ok");
+      }
+    }
 
     // Archimedes screws refill their respective cisterns independently
     const refillLeft = state.pumps.a.flow * 0.045;
@@ -1670,6 +1690,7 @@
       const rad = (m.deg * Math.PI) / 180;
       const dx = Math.cos(rad) * m.dir;
       const dy = -Math.sin(rad);
+      const isAligned = state.screwElevation >= 54 && state.screwElevation <= 60;
 
       if (pc.stage === "chamber") {
         // Advance through rotating helical chamber based on pump angular velocity
@@ -1683,18 +1704,21 @@
           pc.stage = "airborne";
           pc.x = m.pivotX + dx * m.len + 28 * m.dir;
           pc.y = m.pivotY + dy * m.len + 10;
-          pc.vx = (48 + p.flow * 36) * m.dir;
-          pc.vy = -12 + Math.random() * 18;
+          pc.vx = (isAligned ? 48 + p.flow * 36 : 95) * m.dir;
+          pc.vy = isAligned ? -12 + Math.random() * 18 : 22;
+          pc.willCollect = isAligned;
         }
       } else {
-        // Free-fall arc into elevated collection cistern
+        // Free-fall arc into elevated collection cistern (or spill if misaligned)
         pc.vy += g * dt;
         pc.x += pc.vx * dt;
         pc.y += pc.vy * dt;
         pc.alpha = Math.max(0.2, pc.alpha - dt * 0.35);
 
         if (pc.y >= m.targetY + 24 || pc.alpha <= 0.22) {
-          state[m.refill] = Math.min(0.92, state[m.refill] + 0.004);
+          if (pc.willCollect) {
+            state[m.refill] = Math.min(0.92, state[m.refill] + 0.0045);
+          }
           state.parcels.splice(i, 1);
         }
       }

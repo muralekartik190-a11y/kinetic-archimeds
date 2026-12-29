@@ -1553,23 +1553,43 @@
     const targetFlow = state.valveOpen && state.cisternLevelLeft > 0.12 ? 1.0 : 0.0;
     state.channelFlow += (targetFlow - state.channelFlow) * Math.min(1, dt * 2.2);
 
-    // Keyboard torque for individual momentum cranks
-    const torque = state.keys.has("ShiftLeft") || state.keys.has("ShiftRight") ? 9.5 : 5.8;
-    if (state.keys.has("KeyD") || state.keys.has("KeyE")) state.pumps.a.vel += torque * dt;
-    if (state.keys.has("KeyA") || state.keys.has("KeyQ")) state.pumps.a.vel -= torque * dt;
-    if (state.keys.has("ArrowRight") || state.keys.has("KeyL")) state.pumps.b.vel += torque * dt;
-    if (state.keys.has("ArrowLeft") || state.keys.has("KeyJ")) state.pumps.b.vel -= torque * dt;
+    // Keyboard input torque for individual momentum cranks
+    const inputTorqueMag = state.keys.has("ShiftLeft") || state.keys.has("ShiftRight") ? 13.5 : 8.2;
+    const torqueInput = { a: 0, b: 0 };
+    if (state.keys.has("KeyD") || state.keys.has("KeyE")) torqueInput.a += inputTorqueMag;
+    if (state.keys.has("KeyA") || state.keys.has("KeyQ")) torqueInput.a -= inputTorqueMag;
+    if (state.keys.has("ArrowRight") || state.keys.has("KeyL")) torqueInput.b += inputTorqueMag;
+    if (state.keys.has("ArrowLeft") || state.keys.has("KeyJ")) torqueInput.b -= inputTorqueMag;
 
-    // Update both independent pump flywheels with inertia & subtle wind assist
+    // Elevation angle increases hydrodynamic lifting resistance: sin(elevation)
+    const liftFactor = Math.sin((state.screwElevation * Math.PI) / 180);
+
+    // Update both independent pump flywheels using rigid-body rotational momentum
     for (const key of ["a", "b"]) {
       const p = state.pumps[key];
-      const windAssist = state.rotorVel * (key === "a" ? 0.55 : 0.42);
+      const windAssistTorque = (state.rotorVel * (key === "a" ? 0.55 : 0.42)) * 0.65;
+
       if (state.dragPump !== key) {
-        p.vel += (windAssist - p.vel) * Math.min(1, dt * 0.55);
-        p.vel *= Math.pow(0.86, dt);
-        p.vel = Math.max(-10, Math.min(10, p.vel));
-        p.angle += p.vel * dt;
+        // Resistance torques: bearing Coulomb friction + quadratic water-load drag
+        const sign = Math.abs(p.vel) > 0.02 ? Math.sign(p.vel) : 0;
+        const bearingFriction = sign * (0.28 + 0.14 * liftFactor);
+        const waterLoadDrag = sign * (p.vel * p.vel) * (0.048 * liftFactor);
+        const netTorque = torqueInput[key] + windAssistTorque - bearingFriction - waterLoadDrag;
+
+        if (PHYS && PHYS.integrateRotor) {
+          PHYS.integrateRotor(p, netTorque, dt);
+        } else {
+          p.vel += (netTorque / (p.inertia || 1.1)) * dt;
+          p.vel *= Math.pow(0.92, dt);
+          p.vel = Math.max(-10, Math.min(10, p.vel));
+          p.angle += p.vel * dt;
+        }
+        // Clean dead-zone stop when nearly stationary with no input
+        if (Math.abs(torqueInput[key]) < 0.01 && Math.abs(windAssistTorque) < 0.05 && Math.abs(p.vel) < 0.03) {
+          p.vel = 0;
+        }
       }
+
       const pumpSpeed = Math.max(0, p.vel);
       p.phase = (p.phase + pumpSpeed * dt * 0.85) % 12;
       const targetPumpFlow = Math.min(1, pumpSpeed / 3.6);

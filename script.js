@@ -122,6 +122,9 @@
     levelIndex: 0,
     levelCompleteTimer: 0,
     allLevelsDone: false,
+    parcels: [],
+    parcelSpawnA: 0,
+    parcelSpawnB: 0,
     pumps: {
       a: {
         label: "A",
@@ -1630,6 +1633,73 @@
       });
     }
 
+    // Water Parcel System: spawn at submerged intake, ride helical chambers, arc into upper cisterns
+    const pumpMeta = {
+      a: { pivotX: 482, pivotY: 646, len: 410, deg: state.screwElevation, dir: -1, targetY: 252, refill: "cisternLevelLeft" },
+      b: { pivotX: 985, pivotY: 646, len: 390, deg: Math.max(46, state.screwElevation - 4), dir: 1, targetY: 258, refill: "cisternLevelRight" },
+    };
+
+    for (const key of ["a", "b"]) {
+      const p = state.pumps[key];
+      const spawnKey = key === "a" ? "parcelSpawnA" : "parcelSpawnB";
+      if (p.vel > 0.25 && state.parcels.length < 44) {
+        state[spawnKey] += p.vel * dt;
+        if (state[spawnKey] >= 0.85) {
+          state[spawnKey] = 0;
+          const m = pumpMeta[key];
+          state.parcels.push({
+            pumpKey: key,
+            stage: "chamber",
+            s: 0.02,
+            x: m.pivotX,
+            y: m.pivotY,
+            vx: 0,
+            vy: 0,
+            radius: 4.4 + Math.random() * 1.4,
+            alpha: 0.92,
+          });
+        }
+      }
+    }
+
+    const g = PHYS ? PHYS.CONFIG.gravity : 470;
+    for (let i = state.parcels.length - 1; i >= 0; i--) {
+      const pc = state.parcels[i];
+      const p = state.pumps[pc.pumpKey];
+      const m = pumpMeta[pc.pumpKey];
+      const rad = (m.deg * Math.PI) / 180;
+      const dx = Math.cos(rad) * m.dir;
+      const dy = -Math.sin(rad);
+
+      if (pc.stage === "chamber") {
+        // Advance through rotating helical chamber based on pump angular velocity
+        pc.s += Math.max(0, p.vel) * dt * 0.14;
+        const bob = Math.sin(pc.s * 24 - p.phase * 2) * 5;
+        pc.x = m.pivotX + dx * (pc.s * m.len) + dy * bob;
+        pc.y = m.pivotY + dy * (pc.s * m.len) - dx * bob;
+
+        // Eject from upper brass discharge spout
+        if (pc.s >= 1.0) {
+          pc.stage = "airborne";
+          pc.x = m.pivotX + dx * m.len + 28 * m.dir;
+          pc.y = m.pivotY + dy * m.len + 10;
+          pc.vx = (48 + p.flow * 36) * m.dir;
+          pc.vy = -12 + Math.random() * 18;
+        }
+      } else {
+        // Free-fall arc into elevated collection cistern
+        pc.vy += g * dt;
+        pc.x += pc.vx * dt;
+        pc.y += pc.vy * dt;
+        pc.alpha = Math.max(0.2, pc.alpha - dt * 0.35);
+
+        if (pc.y >= m.targetY + 24 || pc.alpha <= 0.22) {
+          state[m.refill] = Math.min(0.92, state[m.refill] + 0.004);
+          state.parcels.splice(i, 1);
+        }
+      }
+    }
+
     // Kinetic wave sculpture
     state.wavePhase += (1.2 + state.wind * 3.8) * dt;
     state.chimeEnergy = Math.max(0, state.chimeEnergy - dt * 0.65);
@@ -1695,6 +1765,25 @@
     }
   }
 
+  function drawWaterParcels() {
+    for (const pc of state.parcels) {
+      const r = pc.radius;
+      ctx.save();
+      ctx.globalAlpha = pc.alpha;
+      ctx.fillStyle = pc.stage === "chamber" ? "#47d1dc" : "#78eaf2";
+      ctx.beginPath();
+      ctx.arc(pc.x, pc.y, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Glossy highlight dot
+      ctx.fillStyle = "rgba(240, 255, 255, 0.85)";
+      ctx.beginPath();
+      ctx.arc(pc.x - r * 0.28, pc.y - r * 0.28, r * 0.36, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
   function render() {
     const mood = MOODS[state.moodIndex];
     ctx.save();
@@ -1705,6 +1794,7 @@
     drawTerraceFoundation();
     drawWoodenPlatforms();
     drawArchimedesScrew();
+    drawWaterParcels();
     drawUpperCisternsAndChannels();
     drawWaterwheel();
     drawGearTrain();

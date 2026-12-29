@@ -1,0 +1,1219 @@
+(() => {
+  const canvas = document.getElementById("workshop");
+  const ctx = canvas.getContext("2d");
+
+  const windSlider = document.getElementById("wind-slider");
+  const windValueEl = document.getElementById("wind-value");
+  const elevationSlider = document.getElementById("elevation-slider");
+  const elevationValueEl = document.getElementById("elevation-value");
+  const gustBtn = document.getElementById("gust-btn");
+  const valveBtn = document.getElementById("valve-btn");
+  const timeBtn = document.getElementById("time-btn");
+  const soundBtn = document.getElementById("sound-btn");
+
+  // Virtual coordinate system (16:9 composition scaled cleanly to fill viewport)
+  const VW = 1440;
+  const VH = 820;
+
+  let viewScale = 1;
+  let offsetX = 0;
+  let offsetY = 0;
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    canvas.style.width = w + "px";
+    canvas.style.height = h + "px";
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Cover/fit hybrid so the full workshop stays visible with nice framing
+    viewScale = Math.min(w / VW, h / VH);
+    if (w / h > VW / VH) {
+      // Slightly zoom so sky/cliff extend nicely
+      viewScale = Math.min(w / VW, h / VH);
+    }
+    offsetX = (w - VW * viewScale) * 0.5;
+    offsetY = (h - VH * viewScale) * 0.5;
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  // Lighting themes
+  const MOODS = [
+    {
+      name: "Morning",
+      skyTop: "#6ca6c4",
+      skyMid: "#bcd9dd",
+      skyBot: "#f6e4bf",
+      sunColor: "#fff4d2",
+      sunGlow: "rgba(255, 224, 150, 0.45)",
+      sunX: 1120,
+      sunY: 165,
+      hillFar: "#9ab5be",
+      hillMid: "#809fa0",
+      hillNear: "#6f8d7b",
+      cloud: "rgba(255, 250, 238, 0.85)",
+      tint: "rgba(255, 236, 194, 0.06)",
+      lanternGlow: 0.25,
+    },
+    {
+      name: "Noon",
+      skyTop: "#4f93c2",
+      skyMid: "#9ed0e6",
+      skyBot: "#e9f3ee",
+      sunColor: "#fffdf0",
+      sunGlow: "rgba(255, 250, 220, 0.4)",
+      sunX: 760,
+      sunY: 115,
+      hillFar: "#8baec2",
+      hillMid: "#729aa8",
+      hillNear: "#638c76",
+      cloud: "rgba(255, 255, 255, 0.88)",
+      tint: "rgba(255, 255, 255, 0.0)",
+      lanternGlow: 0.12,
+    },
+    {
+      name: "Sunset",
+      skyTop: "#4e5b82",
+      skyMid: "#c88673",
+      skyBot: "#f5c582",
+      sunColor: "#ffd28a",
+      sunGlow: "rgba(255, 160, 88, 0.55)",
+      sunX: 290,
+      sunY: 210,
+      hillFar: "#7f6e86",
+      hillMid: "#6f5d6c",
+      hillNear: "#5c594f",
+      cloud: "rgba(255, 212, 178, 0.78)",
+      tint: "rgba(235, 130, 62, 0.12)",
+      lanternGlow: 0.92,
+    },
+  ];
+
+  // Workshop simulation state
+  const state = {
+    time: 0,
+    moodIndex: 0,
+    baseWind: 0.58,
+    gustEnergy: 0,
+    wind: 0.58,
+    valveOpen: true,
+    cisternLevelLeft: 0.78,
+    cisternLevelRight: 0.68,
+    channelFlow: 0.9,
+    basinLevel: 0.62,
+    rotorAngle: 0,
+    rotorVel: 0.8,
+    wheelAngle: 0,
+    wheelVel: 0.4,
+    screwPhase: 0,
+    screwElevation: 56, // degrees, adjustable via Lift slider
+    screwEfficiency: 1,
+    wavePhase: 0,
+    pendulumAngle: 0,
+    pendulumVel: 0,
+    chimeEnergy: 0,
+    lanterns: [
+      { x: 405, y: 405, len: 38, angle: 0.1, vel: 0 },
+      { x: 735, y: 318, len: 42, angle: -0.05, vel: 0 },
+      { x: 1090, y: 432, len: 34, angle: 0.08, vel: 0 },
+    ],
+    ripples: [],
+    soundOn: false,
+  };
+
+  // Optional gentle Web Audio chime & wind hiss
+  let audioCtx = null;
+  let windGain = null;
+
+  function toggleSound() {
+    state.soundOn = !state.soundOn;
+    soundBtn.textContent = state.soundOn ? "Sound: On" : "Sound: Off";
+    soundBtn.classList.toggle("active", state.soundOn);
+
+    if (state.soundOn && !audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      audioCtx = new AC();
+
+      // Soft filtered noise for wind
+      const bufferSize = audioCtx.sampleRate * 2;
+      const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+      const data = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      const noise = audioCtx.createBufferSource();
+      noise.buffer = noiseBuffer;
+      noise.loop = true;
+
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.frequency.value = 340;
+      filter.Q.value = 1.6;
+
+      windGain = audioCtx.createGain();
+      windGain.gain.value = 0.015;
+
+      noise.connect(filter);
+      filter.connect(windGain);
+      windGain.connect(audioCtx.destination);
+      noise.start();
+    } else if (audioCtx && windGain) {
+      windGain.gain.setTargetAtTime(state.soundOn ? 0.015 + state.wind * 0.035 : 0, audioCtx.currentTime, 0.25);
+    }
+  }
+
+  function playChime(freq = 587.33) {
+    if (!state.soundOn || !audioCtx) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(freq, now);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(0.08, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.4);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 1.45);
+  }
+
+  // Controls
+  windSlider.addEventListener("input", () => {
+    state.baseWind = Number(windSlider.value) / 100;
+    windValueEl.textContent = `${windSlider.value}%`;
+  });
+
+  elevationSlider.addEventListener("input", () => {
+    state.screwElevation = Number(elevationSlider.value);
+    elevationValueEl.textContent = `${state.screwElevation}°`;
+  });
+
+  gustBtn.addEventListener("click", () => {
+    state.gustEnergy = Math.min(state.gustEnergy + 0.95, 1.35);
+    playChime(659.25);
+  });
+
+  valveBtn.addEventListener("click", () => {
+    state.valveOpen = !state.valveOpen;
+    valveBtn.textContent = state.valveOpen ? "Cistern: Open" : "Cistern: Closed";
+    valveBtn.classList.toggle("active", state.valveOpen);
+    playChime(state.valveOpen ? 523.25 : 392.0);
+  });
+
+  timeBtn.addEventListener("click", () => {
+    state.moodIndex = (state.moodIndex + 1) % MOODS.length;
+    timeBtn.textContent = `Sun: ${MOODS[state.moodIndex].name}`;
+  });
+
+  soundBtn.addEventListener("click", toggleSound);
+
+  // Pointer interaction in virtual coordinates
+  canvas.addEventListener("pointerdown", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const vx = (e.clientX - rect.left - offsetX) / viewScale;
+    const vy = (e.clientY - rect.top - offsetY) / viewScale;
+
+    // Windmill rotor push
+    if (Math.hypot(vx - 620, vy - 255) < 160) {
+      state.rotorVel += 2.2;
+      state.gustEnergy = Math.min(state.gustEnergy + 0.45, 1.2);
+      playChime(587.33);
+      return;
+    }
+
+    // Lantern swing
+    for (const l of state.lanterns) {
+      if (Math.hypot(vx - l.x, vy - (l.y + l.len)) < 38) {
+        l.vel += (vx < l.x ? 1 : -1) * 4.5;
+        playChime(783.99);
+        return;
+      }
+    }
+
+    // Basin ripple
+    if (vy > 605 && vy < 745 && vx > 250 && vx < 1200) {
+      state.ripples.push({ x: vx, y: Math.min(Math.max(vy, 640), 710), r: 4, alpha: 0.9 });
+      playChime(440);
+      return;
+    }
+
+    // Kinetic wave sculpture ping
+    if (vx > 890 && vx < 1230 && vy > 250 && vy < 460) {
+      state.chimeEnergy = 1.0;
+      playChime(698.46);
+    }
+  });
+
+  // Ambient particles
+  const clouds = Array.from({ length: 6 }, (_, i) => ({
+    x: i * 280 + 60,
+    y: 90 + (i % 3) * 58,
+    scale: 0.72 + (i % 4) * 0.22,
+    speed: 10 + (i % 3) * 5,
+  }));
+
+  const windRibbons = Array.from({ length: 9 }, (_, i) => ({
+    x: Math.random() * VW,
+    y: 90 + i * 68,
+    len: 90 + Math.random() * 140,
+    phase: Math.random() * Math.PI * 2,
+    speed: 120 + Math.random() * 130,
+  }));
+
+  const pollen = Array.from({ length: 28 }, () => ({
+    x: Math.random() * VW,
+    y: Math.random() * VH * 0.85,
+    r: 1.4 + Math.random() * 2.2,
+    drift: 0.6 + Math.random() * 1.1,
+    phase: Math.random() * Math.PI * 2,
+  }));
+
+  const droplets = [];
+  const screwDrops = Array.from({ length: 10 }, (_, i) => i / 10);
+
+  // Drawing helpers
+  function roundRectPath(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+  }
+
+  function drawWoodBeam(x, y, w, h, dark = "#6d492d", light = "#8e623d") {
+    const grad = ctx.createLinearGradient(x, y, x, y + h);
+    grad.addColorStop(0, light);
+    grad.addColorStop(1, dark);
+    ctx.fillStyle = grad;
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = "rgba(45, 27, 14, 0.45)";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x, y, w, h);
+
+    // Subtle grain lines
+    ctx.strokeStyle = "rgba(255, 224, 182, 0.14)";
+    ctx.lineWidth = 1;
+    const count = Math.max(1, Math.floor(h / 7));
+    for (let i = 1; i <= count; i++) {
+      const gy = y + (i * h) / (count + 1);
+      ctx.beginPath();
+      ctx.moveTo(x + 4, gy);
+      ctx.lineTo(x + w - 4, gy + (i % 2 === 0 ? 1 : -1));
+      ctx.stroke();
+    }
+  }
+
+  function drawRivet(x, y, r = 2.6) {
+    ctx.fillStyle = "#3f3833";
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(255, 240, 210, 0.35)";
+    ctx.beginPath();
+    ctx.arc(x - r * 0.3, y - r * 0.3, r * 0.38, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawGear(cx, cy, outerR, teeth, angle, fill = "#c89948", inner = "#7c5722") {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+
+    const innerR = outerR - 8;
+    ctx.beginPath();
+    for (let i = 0; i < teeth; i++) {
+      const a0 = (i / teeth) * Math.PI * 2;
+      const a1 = ((i + 0.25) / teeth) * Math.PI * 2;
+      const a2 = ((i + 0.5) / teeth) * Math.PI * 2;
+      const a3 = ((i + 0.75) / teeth) * Math.PI * 2;
+      if (i === 0) ctx.moveTo(Math.cos(a0) * innerR, Math.sin(a0) * innerR);
+      ctx.lineTo(Math.cos(a1) * outerR, Math.sin(a1) * outerR);
+      ctx.lineTo(Math.cos(a2) * outerR, Math.sin(a2) * outerR);
+      ctx.lineTo(Math.cos(a3) * innerR, Math.sin(a3) * innerR);
+    }
+    ctx.closePath();
+
+    const g = ctx.createRadialGradient(-outerR * 0.25, -outerR * 0.25, 4, 0, 0, outerR);
+    g.addColorStop(0, "#f2cf7c");
+    g.addColorStop(0.65, fill);
+    g.addColorStop(1, inner);
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.strokeStyle = "#4d3515";
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Spokes
+    ctx.strokeStyle = "#5c3f18";
+    ctx.lineWidth = 4;
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * (innerR - 6), Math.sin(a) * (innerR - 6));
+      ctx.stroke();
+    }
+
+    // Center hub
+    ctx.fillStyle = "#5e4324";
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(7, outerR * 0.22), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#e3c072";
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(3.5, outerR * 0.1), 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawSkyAndBackdrop(mood) {
+    // Full-screen sky background
+    const sky = ctx.createLinearGradient(0, -100, 0, VH + 100);
+    sky.addColorStop(0, mood.skyTop);
+    sky.addColorStop(0.56, mood.skyMid);
+    sky.addColorStop(1, mood.skyBot);
+    ctx.fillStyle = sky;
+    ctx.fillRect(-offsetX / viewScale - 40, -offsetY / viewScale - 40, VW + (offsetX / viewScale) * 2 + 80, VH + (offsetY / viewScale) * 2 + 80);
+
+    // Sun glow
+    const sg = ctx.createRadialGradient(mood.sunX, mood.sunY, 12, mood.sunX, mood.sunY, 210);
+    sg.addColorStop(0, mood.sunColor);
+    sg.addColorStop(0.28, mood.sunGlow);
+    sg.addColorStop(1, "rgba(255, 220, 150, 0)");
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.arc(mood.sunX, mood.sunY, 210, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Clouds
+    ctx.fillStyle = mood.cloud;
+    for (const c of clouds) {
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.scale(c.scale, c.scale);
+      ctx.beginPath();
+      ctx.arc(0, 0, 34, 0, Math.PI * 2);
+      ctx.arc(32, -10, 42, 0, Math.PI * 2);
+      ctx.arc(70, -2, 30, 0, Math.PI * 2);
+      ctx.arc(-28, 8, 24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Far ridges
+    ctx.fillStyle = mood.hillFar;
+    ctx.beginPath();
+    ctx.moveTo(-220, VH + 80);
+    ctx.lineTo(-220, 470);
+    ctx.quadraticCurveTo(180, 340, 460, 450);
+    ctx.quadraticCurveTo(790, 310, 1080, 430);
+    ctx.quadraticCurveTo(1360, 330, 1680, 460);
+    ctx.lineTo(1680, VH + 80);
+    ctx.closePath();
+    ctx.fill();
+
+    // Mid hills
+    ctx.fillStyle = mood.hillMid;
+    ctx.beginPath();
+    ctx.moveTo(-220, VH + 80);
+    ctx.lineTo(-220, 540);
+    ctx.quadraticCurveTo(220, 440, 540, 535);
+    ctx.quadraticCurveTo(920, 420, 1280, 520);
+    ctx.quadraticCurveTo(1500, 460, 1680, 530);
+    ctx.lineTo(1680, VH + 80);
+    ctx.closePath();
+    ctx.fill();
+
+    // Near rolling meadow
+    ctx.fillStyle = mood.hillNear;
+    ctx.beginPath();
+    ctx.moveTo(-220, VH + 100);
+    ctx.lineTo(-220, 620);
+    ctx.quadraticCurveTo(360, 575, 760, 625);
+    ctx.quadraticCurveTo(1180, 560, 1680, 635);
+    ctx.lineTo(1680, VH + 100);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function drawTerraceFoundation() {
+    // Ground stone terrace
+    const stoneGrad = ctx.createLinearGradient(0, 610, 0, 820);
+    stoneGrad.addColorStop(0, "#b8a78c");
+    stoneGrad.addColorStop(0.5, "#9c896d");
+    stoneGrad.addColorStop(1, "#7b6a52");
+    ctx.fillStyle = stoneGrad;
+    ctx.beginPath();
+    ctx.moveTo(110, 820);
+    ctx.lineTo(130, 628);
+    ctx.lineTo(1310, 628);
+    ctx.lineTo(1335, 820);
+    ctx.closePath();
+    ctx.fill();
+
+    // Stone block seams
+    ctx.strokeStyle = "rgba(65, 50, 35, 0.25)";
+    ctx.lineWidth = 1.5;
+    for (let row = 0; row < 4; row++) {
+      const y = 640 + row * 42;
+      ctx.beginPath();
+      ctx.moveTo(130, y);
+      ctx.lineTo(1315, y);
+      ctx.stroke();
+      for (let col = 0; col < 14; col++) {
+        const x = 155 + col * 86 + (row % 2 === 0 ? 0 : 40);
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x, y + 42);
+        ctx.stroke();
+      }
+    }
+
+    // Left elevated cliff/masonry pier supporting upper cistern
+    const pier = ctx.createLinearGradient(150, 260, 340, 640);
+    pier.addColorStop(0, "#c8b79c");
+    pier.addColorStop(1, "#8e7b62");
+    ctx.fillStyle = pier;
+    roundRectPath(150, 275, 190, 355, [8, 8, 0, 0]);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(68, 52, 36, 0.35)";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Moss patches on stone
+    ctx.fillStyle = "rgba(89, 128, 76, 0.62)";
+    ctx.beginPath();
+    ctx.ellipse(195, 280, 34, 8, 0, 0, Math.PI * 2);
+    ctx.ellipse(295, 282, 26, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(185, 628, 42, 9, 0, 0, Math.PI * 2);
+    ctx.ellipse(1255, 628, 48, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawWoodenPlatforms() {
+    // Support posts
+    drawWoodBeam(372, 385, 22, 250, "#5c3d24", "#7a5232");
+    drawWoodBeam(505, 385, 20, 250, "#5c3d24", "#7a5232");
+    drawWoodBeam(748, 305, 24, 330, "#5c3d24", "#7a5232");
+    drawWoodBeam(925, 420, 20, 215, "#5c3d24", "#7a5232");
+    drawWoodBeam(1195, 420, 22, 215, "#5c3d24", "#7a5232");
+
+    // Diagonal cross-bracing
+    ctx.strokeStyle = "#69462a";
+    ctx.lineWidth = 10;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(384, 520);
+    ctx.lineTo(514, 415);
+    ctx.moveTo(762, 540);
+    ctx.lineTo(934, 435);
+    ctx.moveTo(936, 560);
+    ctx.lineTo(1204, 435);
+    ctx.stroke();
+
+    // Middle-left platform
+    drawWoodBeam(340, 388, 220, 18, "#6b472b", "#9a6c44");
+    // Railing
+    drawWoodBeam(350, 348, 200, 7, "#765031", "#a3744b");
+    for (let x = 360; x <= 540; x += 45) {
+      drawWoodBeam(x, 348, 6, 40, "#624126", "#875c38");
+    }
+
+    // Upper central platform (windmill deck)
+    drawWoodBeam(500, 298, 285, 20, "#684429", "#9b6d45");
+    drawWoodBeam(512, 258, 260, 7, "#765031", "#a3744b");
+    for (let x = 520; x <= 760; x += 48) {
+      drawWoodBeam(x, 258, 6, 40, "#624126", "#875c38");
+    }
+
+    // Right kinetic sculpture terrace
+    drawWoodBeam(865, 416, 380, 18, "#6b472b", "#9b6d45");
+    drawWoodBeam(880, 378, 350, 6, "#765031", "#a3744b");
+    for (let x = 890; x <= 1220; x += 55) {
+      drawWoodBeam(x, 378, 6, 38, "#624126", "#875c38");
+    }
+
+    // Iron brackets & rivets
+    const rivets = [
+      [382, 396], [514, 396], [760, 308], [935, 424], [1206, 424],
+      [512, 308], [640, 308], [1070, 424],
+    ];
+    for (const [rx, ry] of rivets) drawRivet(rx, ry);
+
+    // Small workshop props (wooden crate, terracotta pot)
+    drawWoodBeam(912, 382, 36, 34, "#7d5331", "#a8764b");
+    ctx.strokeStyle = "#4d311b";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(912, 382);
+    ctx.lineTo(948, 416);
+    ctx.stroke();
+
+    // Terracotta pot on left deck
+    ctx.fillStyle = "#c06e48";
+    ctx.beginPath();
+    ctx.moveTo(356, 388);
+    ctx.lineTo(361, 368);
+    ctx.lineTo(381, 368);
+    ctx.lineTo(386, 388);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "#5c8c53";
+    ctx.beginPath();
+    ctx.ellipse(366, 362, 10, 6, -0.5, 0, Math.PI * 2);
+    ctx.ellipse(377, 360, 9, 6, 0.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawUpperCisternsAndChannels() {
+    // Left upper cistern (main stone basin)
+    const cx = 164;
+    const cy = 196;
+    const cw = 162;
+    const ch = 82;
+
+    // Back interior wall
+    ctx.fillStyle = "#5e574d";
+    ctx.fillRect(cx + 10, cy + 8, cw - 20, ch - 12);
+
+    // Live water inside left cistern
+    const lwH = (ch - 20) * state.cisternLevelLeft;
+    const lwY = cy + ch - 8 - lwH;
+    const wg = ctx.createLinearGradient(0, lwY, 0, cy + ch);
+    wg.addColorStop(0, "#5ad1d6");
+    wg.addColorStop(1, "#257b94");
+    ctx.fillStyle = wg;
+    ctx.fillRect(cx + 10, lwY, cw - 20, lwH);
+
+    // Water surface shimmer
+    ctx.strokeStyle = "rgba(230, 255, 255, 0.8)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let x = cx + 12; x <= cx + cw - 12; x += 8) {
+      const sy = lwY + Math.sin(state.time * 4 + x * 0.09) * 1.8;
+      if (x === cx + 12) ctx.moveTo(x, sy);
+      else ctx.lineTo(x, sy);
+    }
+    ctx.stroke();
+
+    // Stone outer rim
+    ctx.fillStyle = "#c9b89c";
+    ctx.fillRect(cx, cy, 14, ch);
+    ctx.fillRect(cx + cw - 14, cy, 14, ch);
+    ctx.fillRect(cx, cy + ch - 12, cw, 12);
+    ctx.fillRect(cx - 5, cy - 6, cw + 10, 10);
+    ctx.strokeStyle = "#62503a";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(cx, cy, cw, ch);
+
+    // Brass sluice gate / valve on right side of cistern
+    const gateLift = state.valveOpen ? 16 : 0;
+    ctx.fillStyle = "#8a6830";
+    ctx.fillRect(cx + cw - 2, cy + 36 - gateLift, 10, 34);
+    ctx.fillStyle = "#e0b75e";
+    ctx.beginPath();
+    ctx.arc(cx + cw + 3, cy + 28 - gateLift, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Secondary right upper cistern (smaller perched tank)
+    const rx = 1095;
+    const ry = 212;
+    const rw = 112;
+    const rh = 62;
+    ctx.fillStyle = "#5a5348";
+    ctx.fillRect(rx + 8, ry + 8, rw - 16, rh - 12);
+    const rwH = (rh - 18) * state.cisternLevelRight;
+    ctx.fillStyle = "#3ba9b8";
+    ctx.fillRect(rx + 8, ry + rh - 8 - rwH, rw - 16, rwH);
+    ctx.fillStyle = "#c4b296";
+    ctx.fillRect(rx, ry, 10, rh);
+    ctx.fillRect(rx + rw - 10, ry, 10, rh);
+    ctx.fillRect(rx, ry + rh - 10, rw, 10);
+    ctx.strokeStyle = "#5f4c38";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(rx, ry, rw, rh);
+
+    // Timber supports for right cistern
+    drawWoodBeam(1108, 274, 14, 144, "#5c3d24", "#7d5535");
+    drawWoodBeam(1180, 274, 14, 144, "#5c3d24", "#7d5535");
+
+    // Wooden aqueduct trough from left cistern toward waterwheel
+    ctx.save();
+    ctx.fillStyle = "#7a5232";
+    ctx.strokeStyle = "#472c18";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(324, 250);
+    ctx.lineTo(540, 278);
+    ctx.lineTo(540, 294);
+    ctx.lineTo(324, 266);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Flowing water stream inside trough
+    if (state.channelFlow > 0.04) {
+      ctx.strokeStyle = `rgba(92, 214, 222, ${0.35 + state.channelFlow * 0.6})`;
+      ctx.lineWidth = 7 * state.channelFlow;
+      ctx.beginPath();
+      ctx.moveTo(328, 255);
+      ctx.lineTo(536, 282);
+      ctx.stroke();
+
+      // Animated white foam dashes
+      ctx.strokeStyle = `rgba(235, 255, 255, ${0.75 * state.channelFlow})`;
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([10, 14]);
+      ctx.lineDashOffset = -state.time * 110 * state.channelFlow;
+      ctx.beginPath();
+      ctx.moveTo(328, 254);
+      ctx.lineTo(536, 281);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+
+    // Waterfall cascading off trough onto waterwheel
+    if (state.channelFlow > 0.05) {
+      const streamAlpha = 0.25 + state.channelFlow * 0.65;
+      const wg2 = ctx.createLinearGradient(540, 282, 540, 628);
+      wg2.addColorStop(0, `rgba(116, 228, 232, ${streamAlpha})`);
+      wg2.addColorStop(1, `rgba(48, 162, 184, ${streamAlpha})`);
+      ctx.fillStyle = wg2;
+      const wWidth = 8 + state.channelFlow * 11;
+      ctx.beginPath();
+      ctx.moveTo(536, 282);
+      ctx.quadraticCurveTo(564, 340, 566, 440);
+      ctx.quadraticCurveTo(568, 545, 560, 636);
+      ctx.lineTo(560 - wWidth, 636);
+      ctx.quadraticCurveTo(558 - wWidth, 540, 554 - wWidth, 435);
+      ctx.quadraticCurveTo(550 - wWidth, 345, 534, 286);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Overflow trickle from right cistern into basin
+    if (state.cisternLevelRight > 0.25) {
+      ctx.strokeStyle = "rgba(102, 218, 228, 0.72)";
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(1095, 258);
+      ctx.quadraticCurveTo(1060, 320, 1058, 638);
+      ctx.stroke();
+    }
+
+    // Lower stone catch basin
+    const bx = 250;
+    const by = 630;
+    const bw = 960;
+    const bh = 86;
+    ctx.fillStyle = "#3f5b63";
+    roundRectPath(bx, by, bw, bh, 10);
+    ctx.fill();
+
+    const waterTop = by + 16;
+    const basinGrad = ctx.createLinearGradient(0, waterTop, 0, by + bh);
+    basinGrad.addColorStop(0, "#49b7c4");
+    basinGrad.addColorStop(1, "#1e6176");
+    ctx.fillStyle = basinGrad;
+    roundRectPath(bx + 6, waterTop, bw - 12, bh - 20, 6);
+    ctx.fill();
+
+    // Animated ripples on basin surface
+    ctx.strokeStyle = "rgba(225, 252, 255, 0.42)";
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < 6; i++) {
+      const rx2 = bx + 55 + ((i * 155 + state.time * 28) % (bw - 120));
+      const ry2 = waterTop + 12 + (i % 3) * 16;
+      ctx.beginPath();
+      ctx.moveTo(rx2 - 22, ry2);
+      ctx.quadraticCurveTo(rx2, ry2 - 2.5, rx2 + 22, ry2);
+      ctx.stroke();
+    }
+
+    // Interactive click ripples
+    for (let i = state.ripples.length - 1; i >= 0; i--) {
+      const rp = state.ripples[i];
+      ctx.strokeStyle = `rgba(235, 255, 255, ${rp.alpha})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(rp.x, rp.y, rp.r * 1.9, rp.r * 0.65, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      rp.r += 1.4;
+      rp.alpha -= 0.018;
+      if (rp.alpha <= 0) state.ripples.splice(i, 1);
+    }
+
+    // Basin rim
+    ctx.strokeStyle = "#8a7a62";
+    ctx.lineWidth = 6;
+    roundRectPath(bx, by, bw, bh, 10);
+    ctx.stroke();
+
+    // Splash droplets under waterfall
+    for (let i = droplets.length - 1; i >= 0; i--) {
+      const d = droplets[i];
+      ctx.fillStyle = `rgba(222, 250, 255, ${d.alpha})`;
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+      ctx.fill();
+      d.x += d.vx;
+      d.y += d.vy;
+      d.vy += 0.16;
+      d.alpha -= 0.022;
+      if (d.alpha <= 0 || d.y > 670) droplets.splice(i, 1);
+    }
+  }
+
+  function drawArchimedesScrew() {
+    ctx.save();
+    // Diagonal trough from lower catch basin (left-center) up toward left cistern
+    const x1 = 468;
+    const y1 = 648;
+    const x2 = 248;
+    const y2 = 232;
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const len = Math.hypot(x2 - x1, y2 - y1);
+
+    ctx.translate(x1, y1);
+    ctx.rotate(angle);
+
+    // Outer wooden cradle
+    ctx.fillStyle = "#6c482c";
+    ctx.fillRect(0, -16, len, 32);
+    ctx.strokeStyle = "#3f2715";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(0, -16, len, 32);
+
+    // Central brass shaft
+    ctx.fillStyle = "#cfa252";
+    ctx.fillRect(0, -4, len, 8);
+
+    // Rotating helical blades
+    ctx.strokeStyle = "#ead296";
+    ctx.lineWidth = 4;
+    const coils = 12;
+    for (let i = 0; i < coils; i++) {
+      const t = (i + state.screwPhase) % coils;
+      const sx = (t / coils) * (len - 18) + 9;
+      ctx.beginPath();
+      ctx.ellipse(sx, 0, 7, 13, 0.35, -Math.PI * 0.5, Math.PI * 0.5);
+      ctx.stroke();
+    }
+
+    // Water pockets carried upward along the screw
+    ctx.fillStyle = "rgba(104, 232, 238, 0.9)";
+    for (const p of screwDrops) {
+      const sx = p * (len - 20) + 10;
+      const sy = Math.sin(p * 18 - state.screwPhase * 2) * 5;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  function drawWaterwheel() {
+    const cx = 562;
+    const cy = 505;
+    const r = 74;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(state.wheelAngle);
+
+    // Outer wheel ring
+    ctx.strokeStyle = "#5c3d22";
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Inner ring
+    ctx.strokeStyle = "#7a5330";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(0, 0, r - 18, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Spokes & paddles
+    const paddles = 12;
+    for (let i = 0; i < paddles; i++) {
+      const a = (i / paddles) * Math.PI * 2;
+      ctx.save();
+      ctx.rotate(a);
+      ctx.fillStyle = "#8d623b";
+      ctx.fillRect(0, -3, r + 6, 6);
+      ctx.fillStyle = "#624125";
+      ctx.fillRect(r - 12, -10, 18, 20);
+      ctx.restore();
+    }
+
+    // Center hub
+    ctx.fillStyle = "#d4a654";
+    ctx.beginPath();
+    ctx.arc(0, 0, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#4d3515";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function drawGearTrain() {
+    // Meshing brass gears connecting wind tower to waterwheel/screw
+    const baseA = state.rotorAngle * 0.55;
+    drawGear(640, 412, 42, 14, baseA, "#d1a14d", "#7d5822");
+    drawGear(698, 452, 28, 10, -baseA * 1.4 + 0.25, "#be8c3c", "#6c481c");
+    drawGear(620, 478, 26, 9, -baseA * 1.55 + 0.12, "#e0b762", "#876128");
+
+    // Belt connecting upper rotor shaft to gear
+    ctx.strokeStyle = "rgba(62, 42, 26, 0.72)";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(616, 255);
+    ctx.lineTo(626, 405);
+    ctx.moveTo(632, 255);
+    ctx.lineTo(652, 405);
+    ctx.stroke();
+  }
+
+  function drawMainWindmill() {
+    const cx = 624;
+    const cy = 250;
+
+    // Tower frame
+    drawWoodBeam(612, 250, 24, 150, "#5c3d24", "#8a603b");
+    ctx.strokeStyle = "#5c3d24";
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.moveTo(575, 300);
+    ctx.lineTo(624, 245);
+    ctx.lineTo(672, 300);
+    ctx.stroke();
+
+    // Rotating sail blades
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(state.rotorAngle);
+
+    const blades = 6;
+    for (let i = 0; i < blades; i++) {
+      ctx.save();
+      ctx.rotate((i / blades) * Math.PI * 2);
+
+      // Wooden spar
+      ctx.fillStyle = "#6c4729";
+      ctx.fillRect(-4, -148, 8, 148);
+
+      // Linen sail canvas with slight billow based on wind
+      const billow = 10 + state.wind * 18;
+      const sailGrad = ctx.createLinearGradient(0, -140, 46, -34);
+      sailGrad.addColorStop(0, "#fdf6e4");
+      sailGrad.addColorStop(1, "#e7d3ad");
+      ctx.fillStyle = sailGrad;
+      ctx.beginPath();
+      ctx.moveTo(4, -140);
+      ctx.quadraticCurveTo(36 + billow * 0.4, -110, 38, -36);
+      ctx.lineTo(4, -36);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "#a3835a";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Accent stripe
+      ctx.fillStyle = i % 2 === 0 ? "#c96e35" : "#2c7a88";
+      ctx.beginPath();
+      ctx.moveTo(4, -64);
+      ctx.lineTo(36, -64);
+      ctx.lineTo(38, -46);
+      ctx.lineTo(4, -46);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    // Brass center boss
+    ctx.fillStyle = "#d9ad58";
+    ctx.beginPath();
+    ctx.arc(0, 0, 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#4d3515";
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.fillStyle = "#5c3d24";
+    ctx.beginPath();
+    ctx.arc(0, 0, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawKineticWaveSculpture() {
+    const startX = 918;
+    const baseY = 416;
+    const count = 11;
+    const spacing = 26;
+
+    // Horizontal brass rail
+    ctx.fillStyle = "#a9813c";
+    ctx.fillRect(startX - 18, baseY - 12, (count - 1) * spacing + 36, 7);
+
+    for (let i = 0; i < count; i++) {
+      const x = startX + i * spacing;
+      const wave = Math.sin(state.wavePhase - i * 0.55);
+      const height = 84 + wave * (28 + state.wind * 26 + state.chimeEnergy * 18);
+      const topY = baseY - height;
+
+      // Brass stem
+      ctx.strokeStyle = "#b88f46";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(x, baseY - 8);
+      ctx.lineTo(x, topY);
+      ctx.stroke();
+
+      // Painted kinetic vane / feather
+      const tilt = wave * (0.28 + state.wind * 0.35);
+      ctx.save();
+      ctx.translate(x, topY);
+      ctx.rotate(tilt);
+      ctx.fillStyle = i % 3 === 0 ? "#c96e35" : i % 3 === 1 ? "#2c7a88" : "#d9a94e";
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 8, 19, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(50, 32, 16, 0.35)";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawSecondaryPinwheel() {
+    const px = 428;
+    const py = 276;
+    drawWoodBeam(px - 3, py, 6, 112, "#5c3d24", "#7e5636");
+
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(state.rotorAngle * 2.1);
+    for (let i = 0; i < 4; i++) {
+      ctx.rotate(Math.PI / 2);
+      ctx.fillStyle = i % 2 === 0 ? "#2c7a88" : "#e3b864";
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(24, -10);
+      ctx.lineTo(18, -28);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = "#5c3d24";
+    ctx.beginPath();
+    ctx.arc(0, 0, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawLanterns(mood) {
+    for (const l of state.lanterns) {
+      const bx = l.x + Math.sin(l.angle) * l.len;
+      const by = l.y + Math.cos(l.angle) * l.len;
+
+      // Chain
+      ctx.strokeStyle = "#3f3228";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(l.x, l.y);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+
+      // Warm glow
+      const glowR = 26 + mood.lanternGlow * 28;
+      const lg = ctx.createRadialGradient(bx, by + 6, 2, bx, by + 6, glowR);
+      lg.addColorStop(0, `rgba(255, 224, 130, ${0.28 + mood.lanternGlow * 0.55})`);
+      lg.addColorStop(1, "rgba(255, 190, 90, 0)");
+      ctx.fillStyle = lg;
+      ctx.beginPath();
+      ctx.arc(bx, by + 6, glowR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Lantern body
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(-l.angle * 0.7);
+      ctx.fillStyle = "#4d3828";
+      ctx.fillRect(-7, -2, 14, 4);
+      ctx.fillStyle = `rgba(255, 228, 150, ${0.65 + mood.lanternGlow * 0.35})`;
+      ctx.fillRect(-6, 2, 12, 14);
+      ctx.strokeStyle = "#4d3828";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(-6, 2, 12, 14);
+      ctx.fillStyle = "#4d3828";
+      ctx.fillRect(-8, 16, 16, 3);
+      ctx.restore();
+    }
+  }
+
+  function drawWindStreaksAndPollen() {
+    // Wind ribbons
+    const alpha = 0.08 + state.wind * 0.24;
+    ctx.strokeStyle = `rgba(255, 252, 242, ${alpha})`;
+    ctx.lineWidth = 1.6 + state.wind * 1.1;
+    ctx.lineCap = "round";
+
+    for (const r of windRibbons) {
+      ctx.beginPath();
+      const yWave = Math.sin(state.time * 2 + r.phase) * 9;
+      ctx.moveTo(r.x, r.y + yWave);
+      ctx.bezierCurveTo(
+        r.x + r.len * 0.35,
+        r.y - 12 + yWave,
+        r.x + r.len * 0.65,
+        r.y + 12 + yWave,
+        r.x + r.len,
+        r.y + yWave
+      );
+      ctx.stroke();
+    }
+
+    // Floating sunlit pollen motes
+    ctx.fillStyle = "rgba(255, 248, 222, 0.7)";
+    for (const p of pollen) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Update simulation
+  let lastTs = performance.now();
+  function update(dt) {
+    state.time += dt;
+
+    // Gust decay & effective wind
+    state.gustEnergy = Math.max(0, state.gustEnergy - dt * 0.42);
+    const naturalBreeze = Math.sin(state.time * 0.9) * 0.045 + Math.sin(state.time * 2.1) * 0.02;
+    const targetWind = Math.max(0, Math.min(1.5, state.baseWind + naturalBreeze + state.gustEnergy));
+    state.wind += (targetWind - state.wind) * Math.min(1, dt * 3.5);
+
+    if (audioCtx && windGain && state.soundOn) {
+      windGain.gain.setTargetAtTime(0.012 + state.wind * 0.042, audioCtx.currentTime, 0.1);
+    }
+
+    // Windmill rotor inertia
+    const targetRotorVel = state.wind * 2.6;
+    state.rotorVel += (targetRotorVel - state.rotorVel) * Math.min(1, dt * 1.8);
+    state.rotorAngle += state.rotorVel * dt;
+
+    // Cistern & channel flow
+    const targetFlow = state.valveOpen && state.cisternLevelLeft > 0.12 ? 1.0 : 0.0;
+    state.channelFlow += (targetFlow - state.channelFlow) * Math.min(1, dt * 2.2);
+
+    // Archimedes screw refills left cistern in proportion to windmill speed
+    const refill = state.rotorVel * 0.022;
+    const drain = state.channelFlow * 0.028;
+    state.cisternLevelLeft = Math.max(0.15, Math.min(0.92, state.cisternLevelLeft + (refill - drain) * dt));
+    state.cisternLevelRight = Math.max(0.32, Math.min(0.85, state.cisternLevelRight + Math.sin(state.time * 0.6) * 0.01 * dt));
+
+    // Screw animation
+    state.screwPhase = (state.screwPhase + state.rotorVel * dt * 1.45) % 12;
+    for (let i = 0; i < screwDrops.length; i++) {
+      screwDrops[i] = (screwDrops[i] + state.rotorVel * dt * 0.12) % 1;
+    }
+
+    // Waterwheel driven by waterfall
+    const targetWheelVel = state.channelFlow * 1.55;
+    state.wheelVel += (targetWheelVel - state.wheelVel) * Math.min(1, dt * 1.6);
+    state.wheelAngle += state.wheelVel * dt;
+
+    // Splash droplets under waterfall
+    if (state.channelFlow > 0.15 && Math.random() < 0.45 * state.channelFlow) {
+      droplets.push({
+        x: 552 + (Math.random() - 0.5) * 20,
+        y: 636,
+        vx: (Math.random() - 0.5) * 2.8,
+        vy: -1.6 - Math.random() * 2.6,
+        r: 1.8 + Math.random() * 2.2,
+        alpha: 0.85,
+      });
+    }
+
+    // Kinetic wave sculpture
+    state.wavePhase += (1.2 + state.wind * 3.8) * dt;
+    state.chimeEnergy = Math.max(0, state.chimeEnergy - dt * 0.65);
+
+    // Swaying lanterns
+    for (const l of state.lanterns) {
+      const targetAngle = 0.06 + state.wind * 0.24;
+      const accel = (targetAngle - l.angle) * 14 - l.vel * 2.2;
+      l.vel += accel * dt;
+      l.angle += l.vel * dt;
+    }
+
+    // Clouds & wind streaks
+    for (const c of clouds) {
+      c.x += (c.speed + state.wind * 26) * dt;
+      if (c.x > VW + 180) c.x = -180;
+    }
+    for (const r of windRibbons) {
+      r.x += (r.speed + state.wind * 220) * dt;
+      if (r.x > VW + 80) {
+        r.x = -r.len - Math.random() * 140;
+        r.y = 70 + Math.random() * 540;
+      }
+    }
+    for (const p of pollen) {
+      p.x += (18 + state.wind * 95) * p.drift * dt;
+      p.y += Math.sin(state.time * 1.8 + p.phase) * 18 * dt;
+      if (p.x > VW + 30) p.x = -30;
+      if (p.y > VH) p.y = 40;
+      if (p.y < 0) p.y = VH * 0.7;
+    }
+  }
+
+  function render() {
+    const mood = MOODS[state.moodIndex];
+    ctx.save();
+    ctx.translate(offsetX, offsetY);
+    ctx.scale(viewScale, viewScale);
+
+    drawSkyAndBackdrop(mood);
+    drawTerraceFoundation();
+    drawWoodenPlatforms();
+    drawArchimedesScrew();
+    drawUpperCisternsAndChannels();
+    drawWaterwheel();
+    drawGearTrain();
+    drawSecondaryPinwheel();
+    drawMainWindmill();
+    drawKineticWaveSculpture();
+    drawLanterns(mood);
+    drawWindStreaksAndPollen();
+
+    // Subtle atmospheric lighting tint
+    if (mood.tint !== "rgba(255, 255, 255, 0.0)") {
+      ctx.fillStyle = mood.tint;
+      ctx.fillRect(-offsetX / viewScale, -offsetY / viewScale, VW + (offsetX / viewScale) * 2, VH + (offsetY / viewScale) * 2);
+    }
+
+    ctx.restore();
+  }
+
+  function loop(ts) {
+    const dt = Math.min((ts - lastTs) / 1000, 0.05);
+    lastTs = ts;
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  requestAnimationFrame(loop);
+})();

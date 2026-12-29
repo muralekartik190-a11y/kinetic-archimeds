@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wind Sculpture Workshop — Kinetic Archimedes</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="workshop-shell">
+    <canvas id="workshop" aria-label="Interactive 2D Wind Sculpture Workshop"></canvas>
+
+    <header class="title-badge">
+      <h1>Wind Sculpture Workshop</h1>
+      <p>Phase II · Archimedes Screw Construction</p>
+    </header>
+
+    <aside class="hud-panel" aria-label="Workshop Controls">
+      <div class="hud-group">
+        <label for="wind-slider">
+          <span>Wind</span>
+          <strong id="wind-value">58%</strong>
+        </label>
+        <input id="wind-slider" type="range" min="0" max="100" value="58" />
+      </div>
+
+      <div class="hud-group">
+        <label for="elevation-slider">
+          <span>Lift</span>
+          <strong id="elevation-value">56°</strong>
+        </label>
+        <input id="elevation-slider" type="range" min="48" max="66" value="56" />
+      </div>
+
+      <button id="gust-btn" class="hud-btn" type="button" title="Send a strong wind gust">
+        Gust
+      </button>
+
+      <button id="valve-btn" class="hud-btn active" type="button" title="Toggle upper cistern sluice valve">
+        Cistern: Open
+      </button>
+
+      <button id="time-btn" class="hud-btn" type="button" title="Cycle lighting mood">
+        Sun: Morning
+      </button>
+
+      <button id="sound-btn" class="hud-btn" type="button" title="Toggle ambient chimes & wind audio">
+        Sound: Off
+      </button>
+    </aside>
+
+    <div class="hint-pill">
+      Click the windmill, water basin, or lanterns to interact
+    </div>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>

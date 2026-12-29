@@ -1,0 +1,208 @@
+:root {
+  --panel-bg: rgba(250, 243, 227, 0.78);
+  --panel-border: rgba(94, 67, 41, 0.28);
+  --ink: #342417;
+  --ink-muted: #6e543d;
+  --accent: #2c7a88;
+  --accent-warm: #c96e35;
+  --shadow: 0 12px 32px rgba(45, 29, 16, 0.16);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #d8c8ad;
+  font-family: "Georgia", "Palatino Linotype", serif;
+  color: var(--ink);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.workshop-shell {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+}
+
+#workshop {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+.title-badge {
+  position: absolute;
+  top: 18px;
+  left: 22px;
+  padding: 10px 18px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+}
+
+.title-badge h1 {
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+
+.title-badge p {
+  font-size: 0.72rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+  margin-top: 2px;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+.hud-panel {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 999px;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: var(--shadow);
+  font-family: system-ui, -apple-system, sans-serif;
+  max-width: calc(100vw - 24px);
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.hud-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px 0 4px;
+}
+
+.hud-group label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink);
+  min-width: 72px;
+}
+
+.hud-group strong {
+  color: var(--accent-warm);
+  font-variant-numeric: tabular-nums;
+}
+
+#wind-slider,
+#elevation-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 96px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(94, 67, 41, 0.22);
+  outline: none;
+  cursor: pointer;
+}
+
+#wind-slider::-webkit-slider-thumb,
+#elevation-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent-warm);
+  border: 2px solid #fff7e8;
+  box-shadow: 0 2px 6px rgba(45, 29, 16, 0.3);
+  transition: transform 0.15s ease;
+}
+
+#elevation-slider::-webkit-slider-thumb {
+  background: var(--accent);
+}
+
+#wind-slider::-webkit-slider-thumb:hover,
+#elevation-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+.hud-btn {
+  border: 1px solid var(--panel-border);
+  background: rgba(255, 250, 240, 0.85);
+  color: var(--ink);
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.12s ease;
+  white-space: nowrap;
+}
+
+.hud-btn:hover {
+  background: #fff9ed;
+  transform: translateY(-1px);
+}
+
+.hud-btn:active {
+  transform: translateY(0);
+}
+
+.hud-btn.active {
+  background: var(--accent);
+  color: #f7fcff;
+  border-color: rgba(25, 86, 98, 0.45);
+}
+
+.hint-pill {
+  position: absolute;
+  top: 20px;
+  right: 22px;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 0.72rem;
+  color: var(--ink);
+  background: rgba(250, 243, 227, 0.68);
+  border: 1px solid var(--panel-border);
+  padding: 6px 12px;
+  border-radius: 999px;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+
+@media (max-width: 720px) {
+  .hint-pill {
+    display: none;
+  }
+  .title-badge {
+    top: 12px;
+    left: 12px;
+    padding: 8px 12px;
+  }
+  .hud-panel {
+    bottom: 12px;
+    border-radius: 18px;
+    padding: 8px 12px;
+  }
+}
